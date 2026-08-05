@@ -65,6 +65,7 @@
     border-bottom: 1px solid var(--border); background: var(--surface);
     position: sticky; top: 0; z-index: 1000; flex-wrap: wrap; gap: 8px;
   }
+  header .btn { font-size: 0.8rem; padding: 8px 16px; }
   .logo { font-family: 'Space Mono', monospace; font-size: 1.1rem; color: var(--accent); }
   .logo span { color: var(--muted); }
   .hr-control { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); }
@@ -100,6 +101,8 @@
   .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 24px; border-radius: 8px; border: none; cursor: pointer; font-family: 'DM Sans', sans-serif; font-size: 0.95rem; font-weight: 600; transition: all 0.15s; }
   .btn-primary { background: var(--accent); color: var(--bg); }
   .btn-primary:active { transform: scale(0.97); }
+  .btn-delete { background: var(--surface2); color: var(--warn); border: 1px solid var(--border); }
+  .btn-delete:active { transform: scale(0.97); }
 
   #content { display: none; flex-direction: column; flex: 1; padding-bottom: var(--safe-bottom); }
 
@@ -165,6 +168,15 @@
 
 <header>
   <div class="logo">Trail<span>View</span></div>
+  <button class="btn btn-primary" id="save-btn" style="font-size: 0.8rem; padding: 8px 16px; margin-left: 8px; display: none;">
+    <span style="font-size: 0.9em;">💾</span> Sauvegarder
+  </button>
+  <button class="btn" id="load-btn" style="font-size: 0.8rem; padding: 8px 16px; margin-left: 8px; display: none;">
+    <span style="font-size: 0.9em;">📂</span> Charger
+  </button>
+  <button class="btn btn-delete" id="delete-btn" style="font-size: 0.8rem; padding: 8px 16px; margin-left: 8px; display: none;">
+    <span style="font-size: 0.9em;">🗑️</span> Supprimer
+  </button>
   <button class="theme-toggle" id="theme-toggle" aria-label="Basculer thème clair/sombre">
     <svg id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
     <svg id="icon-moon" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -335,6 +347,76 @@ function showToast(msg, duration=3000) {
   t.textContent = msg; t.classList.add('show');
   setTimeout(() => t.classList.remove('show'), duration);
 }
+
+// ───────────── Save/Load ────────────────────────────────────────────────────────
+function saveActivity() {
+  if (!currentActivity) {
+    showToast('Aucune activité à sauvegarder');
+    return;
+  }
+  try {
+    localStorage.setItem('trailview-saved-activity', JSON.stringify(currentActivity));
+    showToast('✅ Activité sauvegardée !');
+  } catch (e) {
+    showToast('❌ Erreur de sauvegarde: ' + e.message);
+  }
+}
+
+function loadSavedActivity() {
+  const saved = localStorage.getItem('trailview-saved-activity');
+  if (!saved) {
+    showToast('Aucune sauvegarde trouvée');
+    return;
+  }
+  try {
+    const activity = JSON.parse(saved);
+    if (activity && activity.name && activity.pts && activity.pts.length > 0) {
+      processSavedActivity(activity);
+    } else {
+      showToast('❌ Sauvegarde corrompue');
+    }
+  } catch (e) {
+    showToast('❌ Erreur de chargement: ' + e.message);
+  }
+}
+
+function processSavedActivity(activity) {
+  // Reconstruct GPX-like text from saved data
+  let gpxText = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="TrailView">
+  <trk>
+    <name>${activity.name}</name>
+    <trkseg>`;
+  
+  activity.pts.forEach(pt => {
+    gpxText += `
+      <trkpt lat="${pt.lat}" lon="${pt.lon}">`;
+    if (pt.ele !== undefined) gpxText += `<ele>${pt.ele}</ele>`;
+    if (pt.time) gpxText += `<time>${pt.time}</time>`;
+    if (pt.hr !== undefined && pt.hr !== null) gpxText += `<extensions><HeartRateBpm><value>${pt.hr}</value></HeartRateBpm></extensions>`;
+    gpxText += `
+      </trkpt>`;
+  });
+  
+  gpxText += `
+    </trkseg>
+  </trk>
+</gpx>`;
+  
+  processGPX(gpxText);
+  showToast('✅ Activité chargée depuis la sauvegarde');
+}
+
+function deleteSavedActivity() {
+  if (confirm('Voulez-vous vraiment supprimer la sauvegarde ?')) {
+    localStorage.removeItem('trailview-saved-activity');
+    showToast('🗑️ Sauvegarde supprimée');
+    document.getElementById('load-btn').style.display = 'none';
+    document.getElementById('delete-btn').style.display = 'none';
+  }
+}
+
+let currentActivity = null;
 
 // ── Config zones FC ─────────────────────────────────────────
 const ZONES = [
@@ -546,6 +628,12 @@ function processGPX(text) {
       sGrid.innerHTML='<div style="color:var(--muted);font-size:0.85rem;">Pas de données horaires — allure non disponible.</div>';
     }
 
+    // Save current activity data for potential save
+    currentActivity = { name, pts };
+    document.getElementById('save-btn').style.display = 'inline-flex';
+    document.getElementById('load-btn').style.display = 'inline-flex';
+    document.getElementById('delete-btn').style.display = 'inline-flex';
+
     document.getElementById('loader').style.display='none';
     document.getElementById('content').style.display='flex';
     document.getElementById('content').style.flexDirection='column';
@@ -567,6 +655,20 @@ dz.addEventListener('drop',e=>{
   if(f&&f.name.endsWith('.gpx')){const r=new FileReader();r.onload=ev=>processGPX(ev.target.result);r.readAsText(f);}
 });
 dz.addEventListener('click',e=>{if(e.target.tagName!=='BUTTON')document.getElementById('file-input').click();});
+
+// Save/Load buttons
+document.getElementById('save-btn').addEventListener('click', saveActivity);
+document.getElementById('load-btn').addEventListener('click', loadSavedActivity);
+document.getElementById('delete-btn').addEventListener('click', deleteSavedActivity);
+
+// Check for saved activity on startup
+window.addEventListener('load', () => {
+  const saved = localStorage.getItem('trailview-saved-activity');
+  if (saved) {
+    document.getElementById('load-btn').style.display = 'inline-flex';
+    document.getElementById('delete-btn').style.display = 'inline-flex';
+  }
+});
 </script>
 </body>
 </html>
