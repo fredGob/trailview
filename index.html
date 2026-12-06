@@ -144,6 +144,18 @@
   .spinner { width: 36px; height: 36px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; margin: 0 auto 16px; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
+  /* Live recording */
+  #live-view { display: none; flex-direction: column; flex: 1; padding-bottom: var(--safe-bottom); }
+  .live-status { display: flex; align-items: center; gap: 10px; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--border); font-family: 'Space Mono', monospace; font-size: 0.8rem; color: var(--muted); }
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .rec-dot.on { background: #e63946; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: 0.3; } }
+  .live-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
+  @media (max-width: 600px) { .live-stats { grid-template-columns: repeat(2, 1fr); } }
+  .live-stats .stat-value { font-size: 1.9rem; }
+  #live-map { height: 38vw; min-height: 200px; max-height: 340px; width: 100%; }
+  .live-controls { display: flex; gap: 10px; padding: 16px 20px; background: var(--surface); border-top: 1px solid var(--border); flex-wrap: wrap; justify-content: center; }
+
   /* Toast notification */
   /* Theme toggle */
   .theme-toggle {
@@ -168,6 +180,9 @@
 
 <header>
   <div class="logo">Trail<span>View</span></div>
+  <button class="btn" id="rec-btn" style="font-size: 0.8rem; padding: 8px 16px; margin-left: 8px;">
+    <span style="font-size: 0.9em;">🎙️</span> Enregistrer
+  </button>
   <button class="btn btn-primary" id="save-btn" style="font-size: 0.8rem; padding: 8px 16px; margin-left: 8px; display: none;">
     <span style="font-size: 0.9em;">💾</span> Sauvegarder
   </button>
@@ -250,6 +265,34 @@
   <div class="splits-section">
     <div class="section-title">Splits kilomètre par kilomètre</div>
     <div class="splits-grid" id="splits-grid"></div>
+  </div>
+</div>
+
+<div id="live-view">
+  <div class="live-status">
+    <span id="rec-dot" class="rec-dot"></span>
+    <span id="rec-status-text">Prêt</span>
+    <button class="btn" id="hr-btn" style="font-size: 0.8rem; padding: 8px 14px; margin-left: auto;">
+      <span style="font-size: 0.9em;">❤️</span> Capteur FC
+    </button>
+  </div>
+  <div class="live-stats">
+    <div class="stat-card"><div class="stat-label">Distance</div><div class="stat-value" id="live-distance">0.00</div><div class="stat-unit">km</div></div>
+    <div class="stat-card"><div class="stat-label">Durée</div><div class="stat-value" id="live-duration">0:00</div><div class="stat-unit">chrono</div></div>
+    <div class="stat-card"><div class="stat-label">Allure</div><div class="stat-value" id="live-pace">—</div><div class="stat-unit">min/km</div></div>
+    <div class="stat-card"><div class="stat-label">Vitesse</div><div class="stat-value" id="live-speed">0.0</div><div class="stat-unit">km/h</div></div>
+    <div class="stat-card"><div class="stat-label">Vitesse moy.</div><div class="stat-value" id="live-avgspeed">0.0</div><div class="stat-unit">km/h</div></div>
+    <div class="stat-card"><div class="stat-label">FC</div><div class="stat-value" id="live-hr" style="color:#e63946">—</div><div class="stat-unit">bpm</div></div>
+  </div>
+  <div id="live-map"></div>
+  <div class="live-controls">
+    <button class="btn btn-primary" id="start-btn">▶ Démarrer</button>
+    <button class="btn" id="pause-btn" style="display:none">⏸ Pause</button>
+    <button class="btn btn-delete" id="stop-btn" style="display:none">⏹ Arrêter</button>
+  </div>
+  <div class="live-controls" id="rec-actions" style="display:none">
+    <button class="btn btn-primary" id="analyze-btn">📊 Analyser la course</button>
+    <button class="btn" id="download-btn">⬇ Télécharger le GPX</button>
   </div>
 </div>
 
@@ -669,6 +712,250 @@ window.addEventListener('load', () => {
     document.getElementById('delete-btn').style.display = 'inline-flex';
   }
 });
+
+// ── Enregistrement live (GPS + FC) ──────────────────────────────
+const liveView = document.getElementById('live-view');
+const rec = {
+  running: false, paused: false,
+  pts: [], watchId: null, timer: null,
+  dist: 0, speed: 0, hr: 0,
+  pausedAccum: 0, lastResume: 0,
+  liveMap: null, livePoly: null, liveMarker: null,
+  wakeLock: null
+};
+
+function fmtClock(ms) {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`
+    : `${m}:${String(sec).padStart(2,'0')}`;
+}
+
+function elapsedMs() {
+  if (!rec.running) return rec.pausedAccum;
+  return rec.pausedAccum + (rec.paused ? 0 : Date.now() - rec.lastResume);
+}
+
+function showLiveView() {
+  document.getElementById('drop-zone').style.display = 'none';
+  document.getElementById('content').style.display = 'none';
+  liveView.style.display = 'flex';
+  if (!rec.liveMap) initLiveMap();
+  setTimeout(() => { if (rec.liveMap) rec.liveMap.invalidateSize(); }, 100);
+}
+
+function exitLiveView() {
+  liveView.style.display = 'none';
+  if (currentActivity) {
+    document.getElementById('content').style.display = 'flex';
+  } else {
+    document.getElementById('drop-zone').style.display = 'flex';
+  }
+}
+
+function initLiveMap() {
+  rec.liveMap = L.map('live-map', { zoomControl: false });
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OSM', maxZoom: 19 }).addTo(rec.liveMap);
+  const tc = getThemeColors();
+  rec.livePoly = L.polyline([], { color: tc.accent, weight: 4, opacity: 0.9 }).addTo(rec.liveMap);
+  rec.liveMarker = L.circleMarker([48.85, 2.35], { radius: 7, color: '#fff', weight: 2, fillColor: tc.accent, fillOpacity: 1 }).addTo(rec.liveMap);
+  rec.liveMap.setView([48.85, 2.35], 15);
+}
+
+function updateLiveMap(pt) {
+  const ll = [pt.lat, pt.lon];
+  rec.livePoly.addLatLng(ll);
+  rec.liveMarker.setLatLng(ll);
+  rec.liveMap.panTo(ll, { animate: true });
+}
+
+async function requestWakeLock() {
+  try { rec.wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+async function releaseWakeLock() {
+  try { if (rec.wakeLock) { await rec.wakeLock.release(); rec.wakeLock = null; } } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && rec.running && !rec.paused) requestWakeLock();
+});
+
+function startWatch() {
+  if (rec.watchId !== null) return;
+  rec.watchId = navigator.geolocation.watchPosition(onGeo, err => {
+    showToast('⚠️ GPS: ' + err.message);
+  }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
+}
+function stopWatch() {
+  if (rec.watchId !== null) { navigator.geolocation.clearWatch(rec.watchId); rec.watchId = null; }
+}
+
+function onGeo(pos) {
+  if (!rec.running || rec.paused) return;
+  const c = pos.coords;
+  if (c.accuracy && c.accuracy > 60) return;
+  const now = Date.now();
+  const pt = { lat: c.latitude, lon: c.longitude, ele: c.altitude ?? 0, time: new Date(now), hr: rec.hr || null };
+  const last = rec.pts[rec.pts.length - 1];
+  if (last) {
+    const dt = (now - last.time.getTime()) / 1000;
+    const d = haversine(last, pt);
+    if (d < 2 && dt < 4) return;
+    rec.dist += d;
+    if (dt > 0.1) {
+      let inst = (d / dt) * 3.6;
+      if (c.speed !== null && c.speed !== undefined && c.speed >= 0 && c.speed < 40) inst = c.speed * 3.6;
+      rec.speed = rec.speed ? rec.speed * 0.6 + inst * 0.4 : inst;
+    }
+  }
+  rec.pts.push(pt);
+  updateLiveMap(pt);
+  tickLive();
+}
+
+function tickLive() {
+  const el = elapsedMs();
+  const distKm = rec.dist / 1000;
+  const avgSpeed = el > 0 ? distKm / (el / 3600000) : 0;
+  const curPace = rec.speed > 0.5 ? 3600 / rec.speed : null;
+  document.getElementById('live-distance').textContent = distKm.toFixed(2);
+  document.getElementById('live-duration').textContent = fmtClock(el);
+  document.getElementById('live-pace').textContent = curPace ? fmtPace(curPace) : '—';
+  document.getElementById('live-speed').textContent = rec.speed.toFixed(1);
+  document.getElementById('live-avgspeed').textContent = avgSpeed.toFixed(1);
+  if (rec.hr) document.getElementById('live-hr').textContent = rec.hr;
+}
+
+function setRecUI(state) {
+  document.getElementById('start-btn').style.display = state === 'idle' ? 'inline-flex' : 'none';
+  document.getElementById('pause-btn').style.display = state === 'recording' || state === 'paused' ? 'inline-flex' : 'none';
+  document.getElementById('stop-btn').style.display = state === 'recording' || state === 'paused' ? 'inline-flex' : 'none';
+  document.getElementById('rec-actions').style.display = state === 'done' ? 'flex' : 'none';
+  document.getElementById('rec-dot').className = 'rec-dot' + (state === 'recording' ? ' on' : '');
+  document.getElementById('rec-status-text').textContent = { idle: 'Prêt', recording: 'Enregistrement…', paused: 'En pause', done: 'Course terminée' }[state];
+  document.getElementById('pause-btn').textContent = state === 'paused' ? '▶ Reprendre' : '⏸ Pause';
+}
+
+function startRecording() {
+  if (!('geolocation' in navigator)) { showToast('❌ GPS non disponible sur ce navigateur'); return; }
+  rec.running = true; rec.paused = false;
+  rec.pts = []; rec.dist = 0; rec.speed = 0;
+  rec.pausedAccum = 0; rec.lastResume = Date.now();
+  if (rec.livePoly) rec.livePoly.setLatLngs([]);
+  startWatch();
+  rec.timer = setInterval(tickLive, 1000);
+  requestWakeLock();
+  tickLive();
+  setRecUI('recording');
+  showToast('🎙️ Enregistrement démarré');
+}
+
+function pauseRecording() {
+  if (!rec.running) return;
+  if (!rec.paused) {
+    rec.paused = true;
+    rec.pausedAccum += Date.now() - rec.lastResume;
+    stopWatch();
+    releaseWakeLock();
+    setRecUI('paused');
+  } else {
+    rec.paused = false;
+    rec.lastResume = Date.now();
+    startWatch();
+    requestWakeLock();
+    setRecUI('recording');
+  }
+}
+
+function stopRecording() {
+  if (!rec.running) return;
+  rec.running = false; rec.paused = false;
+  stopWatch();
+  if (rec.timer) { clearInterval(rec.timer); rec.timer = null; }
+  releaseWakeLock();
+  tickLive();
+  if (rec.pts.length < 2) {
+    showToast('❌ Pas assez de points GPS enregistrés');
+    setRecUI('idle');
+    return;
+  }
+  setRecUI('done');
+  showToast(`✅ Course enregistrée : ${(rec.dist / 1000).toFixed(2)} km, ${rec.pts.length} pts`);
+}
+
+function buildGPX(pts, name) {
+  let g = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="TrailView">\n  <trk>\n    <name>${name}</name>\n    <trkseg>`;
+  pts.forEach(pt => {
+    g += `\n      <trkpt lat="${pt.lat}" lon="${pt.lon}">`;
+    if (pt.ele) g += `<ele>${pt.ele.toFixed(1)}</ele>`;
+    if (pt.time) g += `<time>${pt.time.toISOString()}</time>`;
+    if (pt.hr) g += `<extensions><HeartRateBpm><value>${pt.hr}</value></HeartRateBpm></extensions>`;
+    g += `\n      </trkpt>`;
+  });
+  g += `\n    </trkseg>\n  </trk>\n</gpx>`;
+  return g;
+}
+
+function recordedName() {
+  return 'Course du ' + new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function analyzeRecording() {
+  const gpx = buildGPX(rec.pts, recordedName());
+  exitLiveView();
+  processGPX(gpx);
+}
+
+function downloadRecording() {
+  const name = recordedName();
+  const blob = new Blob([buildGPX(rec.pts, name)], { type: 'application/gpx+xml' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name.replace(/[^\p{L}\p{N}]+/gu, '_') + '.gpx';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function connectHR() {
+  if (!('bluetooth' in navigator)) { showToast('❌ Web Bluetooth indisponible (utilise Chrome sur Android)'); return; }
+  try {
+    const device = await navigator.bluetooth.requestDevice({ filters: [{ services: ['heart_rate'] }] });
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService('heart_rate');
+    const char = await service.getCharacteristic('heart_rate_measurement');
+    await char.startNotifications();
+    char.addEventListener('characteristicvaluechanged', e => {
+      const v = e.target.value;
+      const flags = v.getUint8(0);
+      rec.hr = (flags & 0x01) ? v.getUint16(1, true) : v.getUint8(1);
+      document.getElementById('live-hr').textContent = rec.hr;
+    });
+    device.addEventListener('gattserverdisconnected', () => {
+      rec.hr = 0;
+      document.getElementById('live-hr').textContent = '—';
+      showToast('⚠️ Capteur cardiaque déconnecté');
+    });
+    document.getElementById('hr-btn').innerHTML = '<span style="font-size: 0.9em;">❤️</span> FC connecté';
+    showToast('❤️ Capteur cardiaque connecté');
+  } catch (e) {
+    showToast('❌ Connexion au capteur annulée ou échouée');
+  }
+}
+
+document.getElementById('rec-btn').addEventListener('click', () => {
+  if (liveView.style.display === 'flex') {
+    if (rec.running) { showToast('⚠️ Enregistrement en cours'); return; }
+    exitLiveView();
+  } else {
+    showLiveView();
+  }
+});
+document.getElementById('start-btn').addEventListener('click', startRecording);
+document.getElementById('pause-btn').addEventListener('click', pauseRecording);
+document.getElementById('stop-btn').addEventListener('click', stopRecording);
+document.getElementById('analyze-btn').addEventListener('click', analyzeRecording);
+document.getElementById('download-btn').addEventListener('click', downloadRecording);
+document.getElementById('hr-btn').addEventListener('click', connectHR);
 </script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-const CACHE = 'trailview-v1';
+const CACHE = 'trailview-v2';
 const ASSETS = [
   './index.html',
   './manifest.json',
