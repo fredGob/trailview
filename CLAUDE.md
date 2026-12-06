@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-TrailView is a **single-file PWA** (Progressive Web App) that analyzes GPX trail/running files entirely client-side. There is no backend, no build step, no package manager. Everything lives in `index.html` (~570 lines of embedded HTML + CSS + JS).
+TrailView is a **single-file PWA** (Progressive Web App) that records runs live (GPS + heart rate) and analyzes GPX trail/running files entirely client-side. There is no backend, no build step, no package manager. Everything lives in `index.html` (embedded HTML + CSS + JS).
 
 ## Running / Developing
 
@@ -44,6 +44,14 @@ There are **no tests, no linter, no build commands**. Validation is manual: load
 4. **HR zones** — 5-zone model from age-based FCmax (220 − age)
 5. **Splits** — per-km pace and average HR
 6. **Render** — stats strip, Leaflet map with polyline + start/end markers, 3 Chart.js charts, zone bars, split cards
+
+### Live recording (`#live-view`)
+- Header button `Enregistrer` (`#rec-btn`) toggles the live view: live stats (distance, durée, allure min/km, vitesse km/h, vitesse moy. km/h, FC bpm), live Leaflet map (`#live-map`), start/pause/stop controls.
+- GPS via `navigator.geolocation.watchPosition` (high accuracy, points with accuracy > 60 m rejected, anti-jitter: moves < 2 m within 4 s ignored). Distance via `haversine()`, speed smoothed (EMA 0.6/0.4) from `coords.speed` or point deltas.
+- Heart rate via Web Bluetooth (`heart_rate` service, `heart_rate_measurement` notifications, `#hr-btn`) — requires Chrome on Android and HTTPS.
+- Screen kept on with the Wake Lock API while recording.
+- On stop, `#rec-actions` offers **Analyser** (`buildGPX()` → `processGPX()`) and **Télécharger le GPX** (Blob download).
+- Key globals: `rec` (recording state), `buildGPX()`, `fmtClock()`, `tickLive()`.
 
 ### Theme system
 - CSS variables under `:root, [data-theme="dark"]` and `[data-theme="light"]`
