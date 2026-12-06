@@ -144,6 +144,19 @@
   .spinner { width: 36px; height: 36px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; margin: 0 auto 16px; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
+  /* Home */
+  #home-view { display: none; flex-direction: column; flex: 1; padding-bottom: var(--safe-bottom); }
+  .home-center { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 56px 24px 36px; }
+  .home-rec-btn { font-size: 1.5rem; font-weight: 700; padding: 30px 52px; border-radius: 20px; flex-direction: column; gap: 6px; line-height: 1.2; }
+  .home-import-btn { background: var(--surface2); color: var(--muted); border: 1px solid var(--border); font-size: 0.85rem; padding: 10px 18px; }
+  .history-section { background: var(--surface); border-top: 1px solid var(--border); padding: 20px; margin-top: auto; }
+  .history-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--surface2); border: 1px solid transparent; border-radius: 8px; margin-bottom: 8px; cursor: pointer; }
+  .history-item:hover { border-color: var(--accent); }
+  .history-name { font-weight: 600; font-size: 0.9rem; }
+  .history-meta { font-family: 'Space Mono', monospace; font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+  .history-del { margin-left: auto; background: none; border: none; color: var(--warn); cursor: pointer; font-size: 1rem; padding: 4px 8px; }
+  #history-empty { color: var(--muted); font-size: 0.85rem; }
+
   /* Live recording */
   #live-view { display: none; flex-direction: column; flex: 1; padding-bottom: var(--safe-bottom); }
   .live-status { display: flex; align-items: center; gap: 10px; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--border); font-family: 'Space Mono', monospace; font-size: 0.8rem; color: var(--muted); }
@@ -212,12 +225,24 @@
   </div>
 </div>
 
+<div id="home-view">
+  <div class="home-center">
+    <button class="btn btn-primary home-rec-btn" id="home-rec-btn">🎙️<span>Enregistrer</span></button>
+    <button class="btn home-import-btn" id="home-import-btn">📂 Importer un GPX</button>
+  </div>
+  <div class="history-section">
+    <div class="section-title">Historique des courses</div>
+    <div id="history-list"></div>
+  </div>
+</div>
+
 <div id="drop-zone">
   <div class="icon">📍</div>
   <h2>Importe ton fichier GPX</h2>
   <p>Glisse-dépose ici ou appuie pour choisir</p>
   <button class="btn btn-primary" onclick="document.getElementById('file-input').click()">Choisir un fichier GPX</button>
   <input type="file" id="file-input" accept=".gpx">
+  <button class="btn home-import-btn" id="back-home-btn" style="margin-top:12px">← Accueil</button>
 </div>
 
 <div class="loader" id="loader"><div class="spinner"></div>Analyse en cours…</div>
@@ -532,14 +557,13 @@ function zoneOf(hr, hm) {
 
 let mapInst=null, cElev=null, cHR=null, cPace=null;
 
-function processGPX(text) {
+function processGPX(text, opts={}) {
   document.getElementById('loader').style.display='block';
-  document.getElementById('content').style.display='none';
-  document.getElementById('drop-zone').style.display='none';
+  showView(null);
 
   setTimeout(() => {
     const { name, pts } = parseGPX(text);
-    if (pts.length<2) { alert('GPX invalide'); document.getElementById('loader').style.display='none'; document.getElementById('drop-zone').style.display='flex'; return; }
+    if (pts.length<2) { alert('GPX invalide'); document.getElementById('loader').style.display='none'; showView('home-view'); return; }
 
     const hrMax=getHRMax();
     let tot=0; const dists=[0];
@@ -671,6 +695,11 @@ function processGPX(text) {
       sGrid.innerHTML='<div style="color:var(--muted);font-size:0.85rem;">Pas de données horaires — allure non disponible.</div>';
     }
 
+    if (opts.addToHistory) {
+      let totH=0; for (let i=1;i<pts.length;i++) totH+=haversine(pts[i-1],pts[i]);
+      addToHistory(text, { name, date: pts[0].time ? pts[0].time.toISOString() : new Date().toISOString(), distKm: +(totH/1000).toFixed(2), durMs: (pts[0].time&&pts[pts.length-1].time) ? pts[pts.length-1].time-pts[0].time : 0, hasHR: hrPts.length>0 });
+    }
+
     // Save current activity data for potential save
     currentActivity = { name, pts };
     document.getElementById('save-btn').style.display = 'inline-flex';
@@ -678,8 +707,7 @@ function processGPX(text) {
     document.getElementById('delete-btn').style.display = 'inline-flex';
 
     document.getElementById('loader').style.display='none';
-    document.getElementById('content').style.display='flex';
-    document.getElementById('content').style.flexDirection='column';
+    showView('content');
     setTimeout(()=>{ mapInst.invalidateSize(); mapInst.fitBounds(bounds,{padding:[24,24]}); },250);
     showToast('✅ ' + name + ' chargé');
   }, 50);
@@ -687,7 +715,7 @@ function processGPX(text) {
 
 document.getElementById('file-input').addEventListener('change', e=>{
   const f=e.target.files[0]; if (!f) return;
-  const r=new FileReader(); r.onload=ev=>processGPX(ev.target.result); r.readAsText(f);
+  const r=new FileReader(); r.onload=ev=>processGPX(ev.target.result, { addToHistory: true }); r.readAsText(f);
 });
 const dz=document.getElementById('drop-zone');
 dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('dragover');});
@@ -695,7 +723,7 @@ dz.addEventListener('dragleave',()=>dz.classList.remove('dragover'));
 dz.addEventListener('drop',e=>{
   e.preventDefault();dz.classList.remove('dragover');
   const f=e.dataTransfer.files[0];
-  if(f&&f.name.endsWith('.gpx')){const r=new FileReader();r.onload=ev=>processGPX(ev.target.result);r.readAsText(f);}
+  if(f&&f.name.endsWith('.gpx')){const r=new FileReader();r.onload=ev=>processGPX(ev.target.result, { addToHistory: true });r.readAsText(f);}
 });
 dz.addEventListener('click',e=>{if(e.target.tagName!=='BUTTON')document.getElementById('file-input').click();});
 
@@ -737,21 +765,65 @@ function elapsedMs() {
   return rec.pausedAccum + (rec.paused ? 0 : Date.now() - rec.lastResume);
 }
 
+// ── Navigation entre vues ──────────────────────────────
+const VIEWS = ['home-view', 'drop-zone', 'live-view', 'content'];
+function showView(name) {
+  VIEWS.forEach(v => {
+    document.getElementById(v).style.display = (v === name) ? 'flex' : 'none';
+  });
+}
+
+// ── Historique des courses ──────────────────────────────
+const HISTORY_KEY = 'trailview-history';
+const HISTORY_MAX = 20;
+function getHistory() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch (e) { return []; }
+}
+function addToHistory(gpx, meta) {
+  const h = getHistory();
+  h.unshift({ ...meta, gpx });
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, HISTORY_MAX)));
+  } catch (e) {
+    showToast('⚠️ Stockage local plein, course non ajoutée à l\'historique');
+  }
+  renderHistory();
+}
+function renderHistory() {
+  const list = document.getElementById('history-list');
+  const h = getHistory();
+  if (h.length === 0) {
+    list.innerHTML = '<div id="history-empty">Aucune course enregistrée pour le moment.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  h.forEach((item, idx) => {
+    const row = document.createElement('div');
+    row.className = 'history-item';
+    const d = item.date ? new Date(item.date) : null;
+    const dateStr = d ? d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+    row.innerHTML = `<div><div class="history-name">${item.name || 'Course'}</div><div class="history-meta">${dateStr} · ${item.distKm ?? '?'} km · ${item.durMs ? fmtDur(item.durMs) : '—'}${item.hasHR ? ' · ❤️' : ''}</div></div><button class="history-del" title="Supprimer">🗑️</button>`;
+    row.addEventListener('click', e => {
+      if (e.target.classList.contains('history-del')) return;
+      processGPX(item.gpx);
+    });
+    row.querySelector('.history-del').addEventListener('click', () => {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(getHistory().filter((_, i) => i !== idx)));
+      renderHistory();
+      showToast('🗑️ Course supprimée de l\'historique');
+    });
+    list.appendChild(row);
+  });
+}
+
 function showLiveView() {
-  document.getElementById('drop-zone').style.display = 'none';
-  document.getElementById('content').style.display = 'none';
-  liveView.style.display = 'flex';
+  showView('live-view');
   if (!rec.liveMap) initLiveMap();
   setTimeout(() => { if (rec.liveMap) rec.liveMap.invalidateSize(); }, 100);
 }
 
 function exitLiveView() {
-  liveView.style.display = 'none';
-  if (currentActivity) {
-    document.getElementById('content').style.display = 'flex';
-  } else {
-    document.getElementById('drop-zone').style.display = 'flex';
-  }
+  showView(currentActivity ? 'content' : 'home-view');
 }
 
 function initLiveMap() {
@@ -880,6 +952,8 @@ function stopRecording() {
     return;
   }
   setRecUI('done');
+  const gpx = buildGPX(rec.pts, recordedName());
+  addToHistory(gpx, { name: recordedName(), date: rec.pts[0].time.toISOString(), distKm: +(rec.dist / 1000).toFixed(2), durMs: rec.pts[rec.pts.length - 1].time - rec.pts[0].time, hasHR: rec.pts.some(p => p.hr) });
   showToast(`✅ Course enregistrée : ${(rec.dist / 1000).toFixed(2)} km, ${rec.pts.length} pts`);
 }
 
@@ -956,6 +1030,12 @@ document.getElementById('stop-btn').addEventListener('click', stopRecording);
 document.getElementById('analyze-btn').addEventListener('click', analyzeRecording);
 document.getElementById('download-btn').addEventListener('click', downloadRecording);
 document.getElementById('hr-btn').addEventListener('click', connectHR);
+document.getElementById('home-rec-btn').addEventListener('click', showLiveView);
+document.getElementById('home-import-btn').addEventListener('click', () => showView('drop-zone'));
+document.getElementById('back-home-btn').addEventListener('click', () => showView('home-view'));
+
+showView('home-view');
+renderHistory();
 </script>
 </body>
 </html>
