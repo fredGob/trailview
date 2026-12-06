@@ -22,7 +22,7 @@ There are **no tests, no linter, no build commands**. Validation is manual: load
 
 ### Single-file structure
 - **`index.html`** — the entire app: CSS variables, HTML layout, and all JS logic
-- **`sw.js`** — Service Worker with network-first (map tiles) / cache-first (assets) strategy, cache name `trailview-v1`
+- **`sw.js`** — Service Worker : network-first pour l'app shell (mises à jour immédiates, fallback cache hors-ligne) et les tuiles de carte, cache-first pour les libs CDN ; cache name `trailview-v3` (bumper à chaque changement de stratégie)
 - **`manifest.json`** — PWA metadata (standalone display, icons)
 
 ### External dependencies (CDN, no npm)

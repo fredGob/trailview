@@ -1,4 +1,4 @@
-const CACHE = 'trailview-v2';
+const CACHE = 'trailview-v3';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -26,7 +26,8 @@ self.addEventListener('activate', e => {
   );
 });
 
-// Fetch : cache-first pour les assets, network-first pour les tuiles de carte
+// Fetch : network-first pour l'app shell (mises à jour immédiates, fallback cache hors-ligne),
+// network-first pour les tuiles de carte, cache-first pour les libs CDN
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
 
@@ -44,7 +45,23 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Reste : cache-first
+  // App shell (même origine) : network-first, le cache sert de fallback hors-ligne
+  if (url.origin === self.location.origin) {
+    e.respondWith(
+      fetch(e.request)
+        .then(res => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE).then(c => c.put(e.request, clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match(e.request))
+    );
+    return;
+  }
+
+  // Libs CDN : cache-first
   e.respondWith(
     caches.match(e.request).then(cached => cached || fetch(e.request))
   );
