@@ -45,6 +45,11 @@ There are **no tests, no linter, no build commands**. Validation is manual: load
 5. **Splits** — per-km pace and average HR
 6. **Render** — stats strip, Leaflet map with polyline + start/end markers, 3 Chart.js charts, zone bars, split cards
 
+### Home (`#home-view`) and history
+- Landing view = big **Enregistrer** button (`#home-rec-btn`, opens `#live-view`), small **Importer un GPX** button (`#home-import-btn`, opens `#drop-zone`), and a history section (`#history-list`).
+- View router: `showView(name)` toggles `home-view` / `drop-zone` / `live-view` / `content`.
+- History: `localStorage` key `trailview-history`, array (max 20) of `{name, date, distKm, durMs, hasHR, gpx}`; entries added on recording stop and on GPX import (`processGPX(text, {addToHistory:true})`); click re-analyzes, 🗑️ deletes. Key globals: `getHistory()`, `addToHistory()`, `renderHistory()`.
+
 ### Live recording (`#live-view`)
 - Header button `Enregistrer` (`#rec-btn`) toggles the live view: live stats (distance, durée, allure min/km, vitesse km/h, vitesse moy. km/h, FC bpm), live Leaflet map (`#live-map`), start/pause/stop controls.
 - GPS via `navigator.geolocation.watchPosition` (high accuracy, points with accuracy > 60 m rejected, anti-jitter: moves < 2 m within 4 s ignored). Distance via `haversine()`, speed smoothed (EMA 0.6/0.4) from `coords.speed` or point deltas.
